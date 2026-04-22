@@ -1,33 +1,38 @@
 """Embedding server using sentence-transformers BGE-M3."""
 
 import os
+import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Global model reference (loaded lazily)
 model = None
+logger = logging.getLogger("embed_server")
+MAX_TEXT_CHARS = int(os.environ.get("MAX_EMBED_TEXT_CHARS", "8000"))
+MAX_BODY_BYTES = int(os.environ.get("MAX_EMBED_BODY_BYTES", str(64 * 1024)))
 
 
 def get_model():
     """Load model on first use (lazy loading)."""
     global model
     if model is None:
-        print("Loading BGE-M3 model...")
+        logger.info("Loading embedding model...")
         from sentence_transformers import SentenceTransformer
         model = SentenceTransformer("BAAI/bge-m3")
-        print("Model loaded!")
+        logger.info("Model loaded")
     return model
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: just log, don't load model yet
-    print("Server starting...")
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+    logger.info("Server starting")
     yield
     # Shutdown
-    print("Server shutting down...")
+    logger.info("Server shutting down")
 
 
 app = FastAPI(title="BGE-M3 Embedding Server", lifespan=lifespan)
@@ -52,7 +57,7 @@ app.add_middleware(
 
 
 class EmbedRequest(BaseModel):
-    text: str
+    text: str = Field(min_length=1, max_length=MAX_TEXT_CHARS)
 
 
 class EmbedResponse(BaseModel):
@@ -64,11 +69,30 @@ async def embed(request: EmbedRequest):
     """Generate embedding for input text."""
     try:
         m = get_model()  # Loads on first request
-        embedding = m.encode(request.text).tolist()
+        text = request.text.strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="Text must not be empty")
+        embedding = m.encode(text).tolist()
         return EmbedResponse(embedding=embedding)
     except Exception as e:
-        print(f"Embedding error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        # Avoid leaking request bodies or env secrets via logs.
+        logger.exception("Embedding error")
+        if isinstance(e, HTTPException):
+            raise
+        raise HTTPException(status_code=500, detail="Embedding failed")
+
+
+@app.middleware("http")
+async def limit_body_size(request: Request, call_next):
+    # Fail fast on large bodies (DoS mitigation).
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > MAX_BODY_BYTES:
+                raise HTTPException(status_code=413, detail="Request too large")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length")
+    return await call_next(request)
 
 
 @app.get("/health")

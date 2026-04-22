@@ -53,7 +53,8 @@ export async function getConnection(): Promise<MDConnectionType> {
 
   const token = process.env.NEXT_PUBLIC_MOTHERDUCK_TOKEN;
   if (!token) {
-    throw new Error("NEXT_PUBLIC_MOTHERDUCK_TOKEN is not set");
+    // Avoid emitting secret-ish env var names into logs by default.
+    throw new Error("MotherDuck token is not set");
   }
 
   const MD = await getMDConnection();
