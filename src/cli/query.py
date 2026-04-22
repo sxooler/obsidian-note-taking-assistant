@@ -1,9 +1,20 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 from typing import Optional
+
+
+_FORBIDDEN_SQL_RE = re.compile(
+    r"\b(insert|update|delete|create|drop|alter|attach|detach|copy|call|export|import|pragma)\b",
+    re.IGNORECASE,
+)
+
+
+def _escape_sql_literal(value: str) -> str:
+    return value.replace("'", "''")
 
 
 class SecondBrainQuery:
@@ -60,7 +71,8 @@ class SecondBrainQuery:
         """
 
         if tags:
-            tag_filters = " OR ".join([f"list_contains(n.tags, '{t}')" for t in tags])
+            escaped_tags = [_escape_sql_literal(t) for t in tags]
+            tag_filters = " OR ".join([f"list_contains(n.tags, '{t}')" for t in escaped_tags])
             sql += f" WHERE ({tag_filters})"
 
         sql += " ORDER BY similarity DESC LIMIT $2"
@@ -246,9 +258,16 @@ class SecondBrainQuery:
         ]
 
     def execute_sql(self, query: str) -> str:
-        query_lower = query.strip().lower()
+        q = query.strip()
+        query_lower = q.lower()
+        if ";" in q:
+            return "Error: Only single-statement SELECT queries are allowed."
         if not (query_lower.startswith("select") or query_lower.startswith("with")):
             return "Error: Only SELECT queries are allowed."
+        if query_lower.startswith("with") and "select" not in query_lower:
+            return "Error: WITH queries must ultimately be SELECT queries."
+        if _FORBIDDEN_SQL_RE.search(query_lower):
+            return "Error: Query contains forbidden (non-read-only) SQL keywords."
         try:
             result = self.conn.execute(query).fetchdf()
             return result.to_markdown(index=False)

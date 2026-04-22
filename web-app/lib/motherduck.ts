@@ -82,6 +82,17 @@ async function getEmbeddingDim(): Promise<number> {
   return embeddingDim;
 }
 
+function escapeSqlLiteral(value: string): string {
+  return value.replace(/'/g, "''");
+}
+
+function requireSafeInt(name: string, value: number, min: number, max: number): number {
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be an integer in [${min}, ${max}]`);
+  }
+  return value;
+}
+
 function validateEmbeddingVector(vec: number[], dim: number): void {
   if (!Array.isArray(vec) || vec.length !== dim) {
     throw new Error(`Embedding length mismatch: expected ${dim}, got ${vec?.length ?? "unknown"}`);
@@ -98,11 +109,12 @@ function validateEmbeddingVector(vec: number[], dim: number): void {
 // List all notes
 export async function listNotes(limit = 50): Promise<Note[]> {
   const conn = await getConnection();
+  const safeLimit = requireSafeInt("limit", limit, 1, 200);
   const result = await conn.evaluateQuery(`
     SELECT note_id, slug, title, content, tags, word_count
     FROM notes
     ORDER BY title
-    LIMIT ${limit}
+    LIMIT ${safeLimit}
   `);
   return result.data.toRows() as unknown as Note[];
 }
@@ -110,7 +122,7 @@ export async function listNotes(limit = 50): Promise<Note[]> {
 // Search notes by title
 export async function searchNotesByTitle(query: string): Promise<Note[]> {
   const conn = await getConnection();
-  const escapedQuery = query.replace(/'/g, "''");
+  const escapedQuery = escapeSqlLiteral(query);
   const result = await conn.evaluateQuery(`
     SELECT note_id, slug, title, content, tags, word_count
     FROM notes
@@ -124,7 +136,7 @@ export async function searchNotesByTitle(query: string): Promise<Note[]> {
 // Get backlinks (notes that link TO a given note)
 export async function getBacklinks(slug: string): Promise<Note[]> {
   const conn = await getConnection();
-  const escapedSlug = slug.replace(/'/g, "''");
+  const escapedSlug = escapeSqlLiteral(slug);
   const result = await conn.evaluateQuery(`
     SELECT DISTINCT n.note_id, n.slug, n.title, n.content, n.tags, n.word_count
     FROM links l
@@ -138,7 +150,7 @@ export async function getBacklinks(slug: string): Promise<Note[]> {
 // Get forward links (notes that a given note links TO)
 export async function getForwardLinks(slug: string): Promise<Note[]> {
   const conn = await getConnection();
-  const escapedSlug = slug.replace(/'/g, "''");
+  const escapedSlug = escapeSqlLiteral(slug);
   const result = await conn.evaluateQuery(`
     SELECT DISTINCT n.note_id, n.slug, n.title, n.content, n.tags, n.word_count
     FROM links l
@@ -155,7 +167,8 @@ export async function getConnections(
   hops = 2
 ): Promise<Connection[]> {
   const conn = await getConnection();
-  const escapedSlug = slug.replace(/'/g, "''");
+  const escapedSlug = escapeSqlLiteral(slug);
+  const safeHops = requireSafeInt("hops", hops, 1, 3);
 
   const result = await conn.evaluateQuery(`
     WITH RECURSIVE connections AS (
@@ -176,7 +189,7 @@ export async function getConnections(
         list_append(c.path, CASE WHEN l.source_slug = c.slug THEN l.target_slug ELSE l.source_slug END) as path
       FROM connections c
       JOIN links l ON (l.source_slug = c.slug OR l.target_slug = c.slug)
-      WHERE c.depth < ${hops}
+      WHERE c.depth < ${safeHops}
         AND NOT list_contains(c.path, CASE WHEN l.source_slug = c.slug THEN l.target_slug ELSE l.source_slug END)
     )
     SELECT DISTINCT ON (c.slug)
@@ -200,7 +213,8 @@ export async function getSharedTags(
   minShared = 2
 ): Promise<{ slug: string; title: string; shared_tags: string[] }[]> {
   const conn = await getConnection();
-  const escapedSlug = slug.replace(/'/g, "''");
+  const escapedSlug = escapeSqlLiteral(slug);
+  const safeMinShared = requireSafeInt("minShared", minShared, 1, 10);
 
   const result = await conn.evaluateQuery(`
     WITH target_tags AS (
@@ -220,7 +234,7 @@ export async function getSharedTags(
       JOIN notes n2 ON hm2.note_id = n2.note_id
       WHERE n2.slug != '${escapedSlug}'
       GROUP BY n2.slug, n2.title
-      HAVING COUNT(DISTINCT tt.tag) >= ${minShared}
+      HAVING COUNT(DISTINCT tt.tag) >= ${safeMinShared}
     )
     SELECT * FROM shared
     ORDER BY len(shared_tags) DESC, title
@@ -240,6 +254,7 @@ export async function semanticSearch(
   limit = 10
 ): Promise<SearchResult[]> {
   const conn = await getConnection();
+  const safeLimit = requireSafeInt("limit", limit, 1, 200);
 
   // Convert embedding to DuckDB array format
   const dim = await getEmbeddingDim();
@@ -272,7 +287,7 @@ export async function semanticSearch(
     FROM similarities s
     JOIN notes n ON s.note_id = n.note_id
     ORDER BY s.similarity DESC
-    LIMIT ${limit}
+    LIMIT ${safeLimit}
   `);
 
   return result.data.toRows() as unknown as SearchResult[];
@@ -285,10 +300,11 @@ export async function findHiddenConnections(
   limit = 10
 ): Promise<SearchResult[]> {
   const conn = await getConnection();
-  const escapedSlug = slug.replace(/'/g, "''");
+  const escapedSlug = escapeSqlLiteral(slug);
   const dim = await getEmbeddingDim();
   validateEmbeddingVector(queryEmbedding, dim);
   const embeddingStr = `[${queryEmbedding.join(",")}]::FLOAT[${dim}]`;
+  const safeLimit = requireSafeInt("limit", limit, 1, 200);
 
   const result = await conn.evaluateQuery(`
     WITH query_vec AS (
@@ -323,7 +339,7 @@ export async function findHiddenConnections(
     FROM similarities s
     JOIN notes n ON s.note_id = n.note_id
     ORDER BY s.similarity DESC
-    LIMIT ${limit}
+    LIMIT ${safeLimit}
   `);
 
   return result.data.toRows() as unknown as SearchResult[];
