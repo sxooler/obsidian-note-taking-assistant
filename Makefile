@@ -10,7 +10,7 @@ DB_PATH ?= second_brain.duckdb
 # MODEL ?= all-MiniLM-L6-v2
 MODEL ?= BAAI/bge-m3
 
-.PHONY: help ingest sync-motherduck test-semantic test-backlinks test-connections test-hidden test-shared-tags test-graph-boosted test-sql test-all stats clean embed-server web-install web-dev web-build web-start web-lint web-deploy
+.PHONY: help ingest sync-motherduck contract-check test-semantic test-backlinks test-connections test-hidden test-shared-tags test-graph-boosted test-sql test-all stats clean embed-server web-install web-dev web-build web-start web-lint web-deploy
 
 help:
 	@echo "Second Brain RAG - Available commands:"
@@ -47,6 +47,9 @@ help:
 
 ingest:
 	uv run python scripts/ingest.py "$(VAULT_PATH)" --model "$(MODEL)"
+
+contract-check:
+	python3 scripts/contract_check.py --db "$(DB_PATH)" --web-file "web-app/lib/motherduck.ts"
 
 test-semantic:
 	@echo "=== Semantic Search: 'semantic layer data modeling' ==="

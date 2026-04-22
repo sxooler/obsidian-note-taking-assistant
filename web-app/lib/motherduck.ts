@@ -38,6 +38,7 @@ type MDConnectionClass = any;
 // Singleton connection
 let connection: MDConnectionType | null = null;
 let MDConnectionCls: MDConnectionClass | null = null;
+let embeddingDim: number | null = null;
 
 async function getMDConnection(): Promise<MDConnectionClass> {
   if (!MDConnectionCls) {
@@ -64,6 +65,33 @@ export async function getConnection(): Promise<MDConnectionType> {
   await connection.evaluateQuery("USE obsidian_rag;");
 
   return connection;
+}
+
+async function getEmbeddingDim(): Promise<number> {
+  if (embeddingDim) return embeddingDim;
+
+  const conn = await getConnection();
+  const result = await conn.evaluateQuery(
+    "SELECT value FROM metadata WHERE key = 'embedding_dim' LIMIT 1;"
+  );
+  const rows = result.data.toRows() as unknown as Array<{ value?: string }>;
+  const value = rows?.[0]?.value;
+  const parsed = value ? Number.parseInt(value, 10) : NaN;
+  embeddingDim = Number.isFinite(parsed) ? parsed : 1024;
+  return embeddingDim;
+}
+
+function validateEmbeddingVector(vec: number[], dim: number): void {
+  if (!Array.isArray(vec) || vec.length !== dim) {
+    throw new Error(`Embedding length mismatch: expected ${dim}, got ${vec?.length ?? "unknown"}`);
+  }
+  // Minimal sanity check: avoid NaN/Infinity silently poisoning similarity math
+  for (let i = 0; i < vec.length; i++) {
+    const v = vec[i];
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      throw new Error(`Invalid embedding value at index ${i}`);
+    }
+  }
 }
 
 // List all notes
@@ -213,7 +241,9 @@ export async function semanticSearch(
   const conn = await getConnection();
 
   // Convert embedding to DuckDB array format
-  const embeddingStr = `[${queryEmbedding.join(",")}]::FLOAT[1024]`;
+  const dim = await getEmbeddingDim();
+  validateEmbeddingVector(queryEmbedding, dim);
+  const embeddingStr = `[${queryEmbedding.join(",")}]::FLOAT[${dim}]`;
 
   const result = await conn.evaluateQuery(`
     WITH query_vec AS (
@@ -255,7 +285,9 @@ export async function findHiddenConnections(
 ): Promise<SearchResult[]> {
   const conn = await getConnection();
   const escapedSlug = slug.replace(/'/g, "''");
-  const embeddingStr = `[${queryEmbedding.join(",")}]::FLOAT[1024]`;
+  const dim = await getEmbeddingDim();
+  validateEmbeddingVector(queryEmbedding, dim);
+  const embeddingStr = `[${queryEmbedding.join(",")}]::FLOAT[${dim}]`;
 
   const result = await conn.evaluateQuery(`
     WITH query_vec AS (
