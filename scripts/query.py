@@ -19,8 +19,8 @@ Examples:
     python scripts/query.py shared-tags "data-contracts" --min-shared 2
     python scripts/query.py graph-boosted "data modeling" --seed "data-contracts" --boost 1.3
 """
-import argparse
 import sys
+
 from src.cli.query import main as _main
 
 

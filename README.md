@@ -79,6 +79,24 @@ make test-all   # Run all test queries
 make stats      # Show database statistics
 ```
 
+## CI checks
+
+Run these locally before pushing:
+
+```bash
+# Python
+uv run ruff check .
+python3 -m compileall src scripts api
+
+# Contract safety (dimension drift)
+python3 scripts/contract_check.py --web-file web-app/lib/motherduck.ts --dim 1024
+
+# Web
+cd web-app
+npm run lint
+npm run typecheck
+```
+
 ## Database Schema
 
 | Table             | Description                              |

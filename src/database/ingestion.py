@@ -1,12 +1,11 @@
 """Bulk ingestion pipeline for Second Brain notes."""
-import duckdb
 from pathlib import Path
 from typing import Generator, List, Dict, Any
 import json
 from datetime import date, datetime
 from tqdm import tqdm
 
-from ..parsers.markdown_parser import parse_note, ParsedNote
+from ..parsers.markdown_parser import parse_note
 from ..parsers.link_extractor import extract_wikilinks
 from ..parsers.chunker import chunk_markdown
 from ..embeddings.embedder import EmbeddingGenerator

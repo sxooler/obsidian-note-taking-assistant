@@ -12,6 +12,7 @@ Example:
     python scripts/ingest.py ~/Documents/MyVault --model all-MiniLM-L6-v2  # Fast default
 """
 import sys
+
 from src.cli.ingest import main as _main
 
 

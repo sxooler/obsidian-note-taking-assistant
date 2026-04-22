@@ -23,7 +23,7 @@ def _read_web_source(web_file: Path) -> str:
     try:
         return web_file.read_text(encoding="utf-8")
     except FileNotFoundError:
-        raise SystemExit(f"ERROR: web file not found: {web_file}")
+        raise SystemExit(f"ERROR: web file not found: {web_file}") from None
 
 
 def _extract_float_dim_literals(ts_source: str) -> set[int]:

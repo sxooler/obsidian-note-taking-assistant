@@ -1,7 +1,7 @@
 """Embedding server using sentence-transformers BGE-M3."""
 
-import os
 import logging
+import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -79,7 +79,7 @@ async def embed(request: EmbedRequest):
         logger.exception("Embedding error")
         if isinstance(e, HTTPException):
             raise
-        raise HTTPException(status_code=500, detail="Embedding failed")
+        raise HTTPException(status_code=500, detail="Embedding failed") from e
 
 
 @app.middleware("http")
@@ -89,9 +89,9 @@ async def limit_body_size(request: Request, call_next):
     if content_length is not None:
         try:
             if int(content_length) > MAX_BODY_BYTES:
-                raise HTTPException(status_code=413, detail="Request too large")
+                raise HTTPException(status_code=413, detail="Request too large") from None
         except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid Content-Length")
+            raise HTTPException(status_code=400, detail="Invalid Content-Length") from None
     return await call_next(request)
 
 
