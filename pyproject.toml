@@ -3,7 +3,7 @@ name = "obsidian-note-taking-assistant"
 version = "0.1.0"
 description = "Second Brain RAG for any Obsidian Vault. Works locally with DuckDB"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.11"
 dependencies = [
     "duckdb>=1.4.3",
     "fastapi>=0.115.0",
@@ -15,3 +15,15 @@ dependencies = [
     "tqdm>=4.67.1",
     "uvicorn>=0.34.0",
 ]
+
+[project.scripts]
+second-brain-ingest = "src.cli.ingest:main"
+second-brain-query = "src.cli.query:main"
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]

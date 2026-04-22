@@ -44,32 +44,32 @@ DB_PATH=second_brain.duckdb
 ```bash
 make ingest
 # or pass path directly:
-uv run python scripts/ingest.py /path/to/obsidian/vault
+uv run second-brain-ingest /path/to/obsidian/vault
 ```
 
 ### Query
 
 ```bash
 # Semantic search
-uv run python scripts/query.py semantic "data modeling best practices" --limit 10
+uv run second-brain-query semantic "data modeling best practices" --limit 10
 
 # Find backlinks
-uv run python scripts/query.py backlinks "note-slug"
+uv run second-brain-query backlinks "note-slug"
 
 # Graph connections (1-3 hops)
-uv run python scripts/query.py connections "note-slug" --hops 2
+uv run second-brain-query connections "note-slug" --hops 2
 
 # Hidden connections (similar but unlinked)
-uv run python scripts/query.py hidden "search query" --seed "note-slug"
+uv run second-brain-query hidden "search query" --seed "note-slug"
 
 # Shared tags (hyperedge query) - find notes sharing 2+ tags
-uv run python scripts/query.py shared-tags "note-slug" --min-shared 2
+uv run second-brain-query shared-tags "note-slug" --min-shared 2
 
 # Graph-boosted search - semantic + graph connectivity boost
-uv run python scripts/query.py graph-boosted "search query" --seed "note-slug" --boost 1.2
+uv run second-brain-query graph-boosted "search query" --seed "note-slug" --boost 1.2
 
 # Raw SQL
-uv run python scripts/query.py sql "SELECT title, slug FROM notes LIMIT 10"
+uv run second-brain-query sql "SELECT title, slug FROM notes LIMIT 10"
 ```
 
 ### Test queries
