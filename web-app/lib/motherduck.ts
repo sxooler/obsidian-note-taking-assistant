@@ -18,6 +18,7 @@ export interface SearchResult {
   note_id: number;
   slug: string;
   title: string;
+  tags: string[];
   chunk_content: string;
   similarity: number;
 }
@@ -331,10 +332,13 @@ export async function semanticSearch(
 
   if (!shouldUseMotherDuck()) {
     // Query API derives embedding dim from the DB metadata; don't pre-validate client-side.
-    return fetchQueryApi<SearchResult[]>("/search/semantic", {
+    const results = await fetchQueryApi<
+      Array<Omit<SearchResult, "tags"> & { tags?: string[] | null }>
+    >("/search/semantic", {
       method: "POST",
       body: JSON.stringify({ embedding: queryEmbedding, limit: safeLimit }),
     });
+    return results.map((r) => ({ ...r, tags: Array.isArray(r.tags) ? r.tags : [] }));
   }
 
   const conn = await getConnection();
@@ -382,10 +386,13 @@ export async function findHiddenConnections(
 ): Promise<SearchResult[]> {
   const safeLimit = requireSafeInt("limit", limit, 1, 200);
   if (!shouldUseMotherDuck()) {
-    return fetchQueryApi<SearchResult[]>("/search/hidden", {
+    const results = await fetchQueryApi<
+      Array<Omit<SearchResult, "tags"> & { tags?: string[] | null }>
+    >("/search/hidden", {
       method: "POST",
       body: JSON.stringify({ slug, embedding: queryEmbedding, limit: safeLimit }),
     });
+    return results.map((r) => ({ ...r, tags: Array.isArray(r.tags) ? r.tags : [] }));
   }
 
   const conn = await getConnection();
