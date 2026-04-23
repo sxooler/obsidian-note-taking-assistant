@@ -159,7 +159,7 @@ def search_notes(query: str) -> list[Note]:
         conn.close()
 
 
-@app.get("/notes/{slug}/backlinks", response_model=list[Note])
+@app.get("/notes/{slug:path}/backlinks", response_model=list[Note])
 def backlinks(slug: str) -> list[Note]:
     s = slug.strip()
     if not s:
@@ -185,7 +185,7 @@ def backlinks(slug: str) -> list[Note]:
         conn.close()
 
 
-@app.get("/notes/{slug}/forward-links", response_model=list[Note])
+@app.get("/notes/{slug:path}/forward-links", response_model=list[Note])
 def forward_links(slug: str) -> list[Note]:
     s = slug.strip()
     if not s:
@@ -213,7 +213,7 @@ def forward_links(slug: str) -> list[Note]:
         conn.close()
 
 
-@app.get("/notes/{slug}/connections", response_model=list[Connection])
+@app.get("/notes/{slug:path}/connections", response_model=list[Connection])
 def connections(slug: str, hops: int = 2) -> list[Connection]:
     s = slug.strip()
     if not s:
@@ -271,7 +271,7 @@ def connections(slug: str, hops: int = 2) -> list[Connection]:
         conn.close()
 
 
-@app.get("/notes/{slug}/shared-tags", response_model=list[dict[str, Any]])
+@app.get("/notes/{slug:path}/shared-tags", response_model=list[dict[str, Any]])
 def shared_tags(slug: str, min_shared: int = 2) -> list[dict[str, Any]]:
     s = slug.strip()
     if not s:
