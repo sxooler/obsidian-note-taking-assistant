@@ -68,6 +68,7 @@ class SearchResult(BaseModel):
     note_id: int
     slug: str
     title: str | None = None
+    tags: list[str] = Field(default_factory=list)
     chunk_content: str
     similarity: float
 
@@ -338,6 +339,7 @@ def _semantic_sql(dim: int) -> str:
       s.note_id,
       n.slug,
       n.title,
+      COALESCE(n.tags, []::VARCHAR[]) as tags,
       s.chunk_content,
       s.similarity
     FROM similarities s
@@ -358,7 +360,7 @@ def semantic_search(body: SemanticSearchRequest) -> list[SearchResult]:
                 detail=f"Embedding dimension mismatch: got {len(body.embedding)}, expected {dim}",
             )
         rows = conn.execute(_semantic_sql(dim), [body.embedding, body.limit]).fetchall()
-        cols = ["note_id", "slug", "title", "chunk_content", "similarity"]
+        cols = ["note_id", "slug", "title", "tags", "chunk_content", "similarity"]
         return [SearchResult(**d) for d in _rows_to_dicts(rows, cols)]
     except HTTPException:
         raise
@@ -397,6 +399,7 @@ def _hidden_sql(dim: int) -> str:
       s.note_id,
       n.slug,
       n.title,
+      COALESCE(n.tags, []::VARCHAR[]) as tags,
       s.chunk_content,
       s.similarity
     FROM similarities s
@@ -420,7 +423,7 @@ def hidden_connections(body: HiddenSearchRequest) -> list[SearchResult]:
             _hidden_sql(dim),
             [body.embedding, body.slug, body.slug, body.slug, body.limit],
         ).fetchall()
-        cols = ["note_id", "slug", "title", "chunk_content", "similarity"]
+        cols = ["note_id", "slug", "title", "tags", "chunk_content", "similarity"]
         return [SearchResult(**d) for d in _rows_to_dicts(rows, cols)]
     except HTTPException:
         raise
