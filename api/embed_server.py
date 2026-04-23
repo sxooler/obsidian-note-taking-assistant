@@ -1,4 +1,4 @@
-"""Embedding server using sentence-transformers BGE-M3."""
+"""Embedding server using sentence-transformers (configurable model)."""
 
 import logging
 import os
@@ -12,16 +12,21 @@ model = None
 logger = logging.getLogger("embed_server")
 MAX_TEXT_CHARS = int(os.environ.get("MAX_EMBED_TEXT_CHARS", "8000"))
 MAX_BODY_BYTES = int(os.environ.get("MAX_EMBED_BODY_BYTES", str(64 * 1024)))
+EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL", "BAAI/bge-m3")
 
 
 def get_model():
     """Load model on first use (lazy loading)."""
     global model
     if model is None:
-        logger.info("Loading embedding model...")
+        logger.info("Loading embedding model: %s", EMBEDDING_MODEL)
         from sentence_transformers import SentenceTransformer
-        model = SentenceTransformer("BAAI/bge-m3")
-        logger.info("Model loaded")
+        model = SentenceTransformer(EMBEDDING_MODEL)
+        logger.info(
+            "Model loaded: %s (dim=%s)",
+            EMBEDDING_MODEL,
+            getattr(model, "get_sentence_embedding_dimension", lambda: "unknown")(),
+        )
     return model
 
 
@@ -35,7 +40,7 @@ async def lifespan(app: FastAPI):
     logger.info("Server shutting down")
 
 
-app = FastAPI(title="BGE-M3 Embedding Server", lifespan=lifespan)
+app = FastAPI(title="Embedding Server", lifespan=lifespan)
 
 # Allow CORS from Vercel and localhost
 allowed_origins = [
@@ -98,14 +103,21 @@ async def limit_body_size(request: Request, call_next):
 @app.get("/health")
 async def health():
     """Health check endpoint - returns OK immediately (model loads lazily)."""
-    return {"status": "ok", "model": "BAAI/bge-m3", "loaded": model is not None}
+    dim = None
+    if model is not None:
+        try:
+            dim = int(model.get_sentence_embedding_dimension())
+        except Exception:
+            dim = None
+    return {"status": "ok", "model": EMBEDDING_MODEL, "loaded": model is not None, "dim": dim}
 
 
 @app.get("/")
 async def root():
     """Root endpoint."""
     return {
-        "service": "BGE-M3 Embedding Server",
+        "service": "Embedding Server",
+        "model": EMBEDDING_MODEL,
         "model_loaded": model is not None,
         "endpoints": ["/embed", "/health"],
     }

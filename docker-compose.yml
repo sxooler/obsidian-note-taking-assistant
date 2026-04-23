@@ -30,6 +30,11 @@ services:
     environment:
       PORT: "8001"
       ALLOWED_ORIGIN: "http://localhost:3000"
+      # Must match the model used to build DuckDB embeddings (metadata.embedding_dim).
+      # Examples:
+      # - all-MiniLM-L6-v2  (384-dim, fast)
+      # - BAAI/bge-m3       (1024-dim, higher quality)
+      EMBEDDING_MODEL: "BAAI/bge-m3"
     ports:
       - "8001:8001"
 
