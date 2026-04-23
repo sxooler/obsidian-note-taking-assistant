@@ -40,10 +40,51 @@ let connection: MDConnectionType | null = null;
 let MDConnectionCls: MDConnectionClass | null = null;
 let embeddingDim: number | null = null;
 
+export type BackendMode = "auto" | "local" | "motherduck";
+
+function normalizeBackendMode(value: string | undefined): BackendMode {
+  const v = (value ?? "").trim().toLowerCase();
+  if (v === "local" || v === "motherduck" || v === "auto") return v;
+  return "auto";
+}
+
+function getBackendMode(): BackendMode {
+  return normalizeBackendMode(process.env.NEXT_PUBLIC_BACKEND_MODE);
+}
+
+function shouldUseMotherDuck(): boolean {
+  const mode = getBackendMode();
+  if (mode === "local") return false;
+  if (mode === "motherduck") return true;
+  return Boolean(process.env.NEXT_PUBLIC_MOTHERDUCK_TOKEN);
+}
+
+async function fetchQueryApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api/query${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const data = (await res.json()) as { detail?: string; error?: string };
+      detail = data?.detail || data?.error || "";
+    } catch {
+      // ignore non-json bodies
+    }
+    const msg = detail ? `Query API error: ${detail}` : `Query API error (${res.status})`;
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
 async function getMDConnection(): Promise<MDConnectionClass> {
   if (!MDConnectionCls) {
-    const module = await import("@motherduck/wasm-client");
-    MDConnectionCls = module.MDConnection;
+    const wasmModule = await import("@motherduck/wasm-client");
+    MDConnectionCls = wasmModule.MDConnection;
   }
   return MDConnectionCls;
 }
@@ -51,10 +92,14 @@ async function getMDConnection(): Promise<MDConnectionClass> {
 export async function getConnection(): Promise<MDConnectionType> {
   if (connection) return connection;
 
+  const mode = getBackendMode();
   const token = process.env.NEXT_PUBLIC_MOTHERDUCK_TOKEN;
   if (!token) {
-    // Avoid emitting secret-ish env var names into logs by default.
-    throw new Error("MotherDuck token is not set");
+    // No MotherDuck token: callers should use the Query API fallback.
+    if (mode === "motherduck") {
+      throw new Error("MotherDuck token is not set but NEXT_PUBLIC_BACKEND_MODE=motherduck");
+    }
+    throw new Error("MotherDuck token is not set (local mode should use Query API)");
   }
 
   const MD = await getMDConnection();
@@ -108,56 +153,73 @@ function validateEmbeddingVector(vec: number[], dim: number): void {
 
 // List all notes
 export async function listNotes(limit = 50): Promise<Note[]> {
-  const conn = await getConnection();
   const safeLimit = requireSafeInt("limit", limit, 1, 200);
+  if (!shouldUseMotherDuck()) {
+    return fetchQueryApi<Note[]>(`/notes?limit=${safeLimit}`);
+  }
+
+  const conn = await getConnection();
   const result = await conn.evaluateQuery(`
-    SELECT note_id, slug, title, content, tags, word_count
-    FROM notes
-    ORDER BY title
-    LIMIT ${safeLimit}
-  `);
+      SELECT note_id, slug, title, content, tags, word_count
+      FROM notes
+      ORDER BY title
+      LIMIT ${safeLimit}
+    `);
   return result.data.toRows() as unknown as Note[];
 }
 
 // Search notes by title
 export async function searchNotesByTitle(query: string): Promise<Note[]> {
+  if (!shouldUseMotherDuck()) {
+    const q = encodeURIComponent(query);
+    return fetchQueryApi<Note[]>(`/notes/search?query=${q}`);
+  }
+
   const conn = await getConnection();
   const escapedQuery = escapeSqlLiteral(query);
   const result = await conn.evaluateQuery(`
-    SELECT note_id, slug, title, content, tags, word_count
-    FROM notes
-    WHERE title ILIKE '%${escapedQuery}%' OR slug ILIKE '%${escapedQuery}%'
-    ORDER BY title
-    LIMIT 20
-  `);
+      SELECT note_id, slug, title, content, tags, word_count
+      FROM notes
+      WHERE title ILIKE '%${escapedQuery}%' OR slug ILIKE '%${escapedQuery}%'
+      ORDER BY title
+      LIMIT 20
+    `);
   return result.data.toRows() as unknown as Note[];
 }
 
 // Get backlinks (notes that link TO a given note)
 export async function getBacklinks(slug: string): Promise<Note[]> {
+  if (!shouldUseMotherDuck()) {
+    return fetchQueryApi<Note[]>(`/notes/${encodeURIComponent(slug)}/backlinks`);
+  }
+
   const conn = await getConnection();
   const escapedSlug = escapeSqlLiteral(slug);
   const result = await conn.evaluateQuery(`
-    SELECT DISTINCT n.note_id, n.slug, n.title, n.content, n.tags, n.word_count
-    FROM links l
-    JOIN notes n ON l.source_slug = n.slug
-    WHERE l.target_slug = '${escapedSlug}'
-    ORDER BY n.title
-  `);
+      SELECT DISTINCT n.note_id, n.slug, n.title, n.content, n.tags, n.word_count
+      FROM links l
+      JOIN notes n ON l.source_slug = n.slug
+      WHERE l.target_slug = '${escapedSlug}'
+      ORDER BY n.title
+    `);
   return result.data.toRows() as unknown as Note[];
 }
 
 // Get forward links (notes that a given note links TO)
 export async function getForwardLinks(slug: string): Promise<Note[]> {
+  if (!shouldUseMotherDuck()) {
+    return fetchQueryApi<Note[]>(`/notes/${encodeURIComponent(slug)}/forward-links`);
+  }
+
   const conn = await getConnection();
   const escapedSlug = escapeSqlLiteral(slug);
   const result = await conn.evaluateQuery(`
-    SELECT DISTINCT n.note_id, n.slug, n.title, n.content, n.tags, n.word_count
-    FROM links l
-    JOIN notes n ON l.target_slug = n.slug
-    WHERE l.source_slug = '${escapedSlug}'
-    ORDER BY n.title
-  `);
+      SELECT DISTINCT n.note_id, n.slug, n.title, n.content, n.tags, n.word_count
+      FROM links l
+      JOIN notes n ON l.target_slug = n.slug
+      WHERE l.source_slug = '${escapedSlug}'
+      ORDER BY n.title
+    `);
   return result.data.toRows() as unknown as Note[];
 }
 
@@ -166,9 +228,15 @@ export async function getConnections(
   slug: string,
   hops = 2
 ): Promise<Connection[]> {
+  const safeHops = requireSafeInt("hops", hops, 1, 3);
+  if (!shouldUseMotherDuck()) {
+    return fetchQueryApi<Connection[]>(
+      `/notes/${encodeURIComponent(slug)}/connections?hops=${safeHops}`
+    );
+  }
+
   const conn = await getConnection();
   const escapedSlug = escapeSqlLiteral(slug);
-  const safeHops = requireSafeInt("hops", hops, 1, 3);
 
   const result = await conn.evaluateQuery(`
     WITH RECURSIVE connections AS (
@@ -212,9 +280,15 @@ export async function getSharedTags(
   slug: string,
   minShared = 2
 ): Promise<{ slug: string; title: string; shared_tags: string[] }[]> {
+  const safeMinShared = requireSafeInt("minShared", minShared, 1, 10);
+  if (!shouldUseMotherDuck()) {
+    return fetchQueryApi<{ slug: string; title: string; shared_tags: string[] }[]>(
+      `/notes/${encodeURIComponent(slug)}/shared-tags?min_shared=${safeMinShared}`
+    );
+  }
+
   const conn = await getConnection();
   const escapedSlug = escapeSqlLiteral(slug);
-  const safeMinShared = requireSafeInt("minShared", minShared, 1, 10);
 
   const result = await conn.evaluateQuery(`
     WITH target_tags AS (
@@ -253,10 +327,17 @@ export async function semanticSearch(
   queryEmbedding: number[],
   limit = 10
 ): Promise<SearchResult[]> {
-  const conn = await getConnection();
   const safeLimit = requireSafeInt("limit", limit, 1, 200);
 
-  // Convert embedding to DuckDB array format
+  if (!shouldUseMotherDuck()) {
+    // Query API derives embedding dim from the DB metadata; don't pre-validate client-side.
+    return fetchQueryApi<SearchResult[]>("/search/semantic", {
+      method: "POST",
+      body: JSON.stringify({ embedding: queryEmbedding, limit: safeLimit }),
+    });
+  }
+
+  const conn = await getConnection();
   const dim = await getEmbeddingDim();
   validateEmbeddingVector(queryEmbedding, dim);
   const embeddingStr = `[${queryEmbedding.join(",")}]::FLOAT[${dim}]`;
@@ -299,12 +380,19 @@ export async function findHiddenConnections(
   queryEmbedding: number[],
   limit = 10
 ): Promise<SearchResult[]> {
+  const safeLimit = requireSafeInt("limit", limit, 1, 200);
+  if (!shouldUseMotherDuck()) {
+    return fetchQueryApi<SearchResult[]>("/search/hidden", {
+      method: "POST",
+      body: JSON.stringify({ slug, embedding: queryEmbedding, limit: safeLimit }),
+    });
+  }
+
   const conn = await getConnection();
   const escapedSlug = escapeSqlLiteral(slug);
   const dim = await getEmbeddingDim();
   validateEmbeddingVector(queryEmbedding, dim);
   const embeddingStr = `[${queryEmbedding.join(",")}]::FLOAT[${dim}]`;
-  const safeLimit = requireSafeInt("limit", limit, 1, 200);
 
   const result = await conn.evaluateQuery(`
     WITH query_vec AS (
