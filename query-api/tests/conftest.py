@@ -16,7 +16,8 @@ def pytest_configure() -> None:
 @pytest.fixture()
 def seeded_duckdb_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """
-    Creates a minimal DuckDB file with the tables required by browse + graph endpoints.
+    Creates a minimal DuckDB file with the tables required by browse + graph endpoints
+    and semantic search endpoints.
     """
     db_path = tmp_path / "second_brain.duckdb"
 
@@ -63,6 +64,25 @@ def seeded_duckdb_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         conn.execute("CREATE TABLE metadata (key VARCHAR, value VARCHAR);")
         conn.execute("INSERT INTO metadata VALUES ('embedding_dim', '1024');")
 
+        # Tables required by Query API semantic/hidden endpoints
+        conn.execute(
+            """
+            CREATE TABLE chunks (
+              chunk_id BIGINT,
+              note_id BIGINT,
+              content VARCHAR
+            );
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE embeddings (
+              chunk_id BIGINT,
+              embedding FLOAT[1024]
+            );
+            """
+        )
+
         conn.execute(
             """
             INSERT INTO notes VALUES
@@ -70,6 +90,29 @@ def seeded_duckdb_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
               (2, 'note-b', 'Beta Note', 'beta content', ['tag2'], 2),
               (3, 'note-c', 'Gamma', 'gamma content', ['tag1'], 2);
             """
+        )
+
+        conn.execute(
+            """
+            INSERT INTO chunks VALUES
+              (100, 1, 'alpha chunk'),
+              (200, 2, 'beta chunk'),
+              (300, 3, 'gamma chunk');
+            """
+        )
+        # Deterministic embeddings of length 1024 with non-zero norms.
+        dim = 1024
+        emb_a = [0.0] * dim
+        emb_a[0] = 1.0
+        emb_b = [0.0] * dim
+        emb_b[0] = 0.8
+        emb_b[1] = 0.6
+        emb_c = [0.0] * dim
+        emb_c[0] = 0.6
+        emb_c[1] = 0.8
+        conn.executemany(
+            "INSERT INTO embeddings VALUES (?, ?)",
+            [(100, emb_a), (200, emb_b), (300, emb_c)],
         )
         conn.execute(
             """
