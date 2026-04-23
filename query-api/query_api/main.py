@@ -260,7 +260,7 @@ def connections(slug: str, hops: int = 2) -> list[Connection]:
             ORDER BY c.slug, c.depth
             LIMIT 50
             """,
-            [s, s, s, s, s, s, hops, s],
+            [s, s, s, s, s, hops, s],
         ).fetchall()
         cols = ["slug", "title", "depth", "path"]
         return [Connection(**d) for d in _rows_to_dicts(rows, cols)]
