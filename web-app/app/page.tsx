@@ -14,6 +14,7 @@ import {
   SearchResult,
   Connection,
 } from "../lib/motherduck";
+import { classifyEmbedFailure } from "../lib/embedFailure";
 
 type Tab = "browse" | "semantic" | "hidden";
 
@@ -88,6 +89,7 @@ export default function Home() {
   const [hiddenResults, setHiddenResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
 
   // Load notes on mount
   useEffect(() => {
@@ -145,6 +147,14 @@ export default function Home() {
     }
   }, []);
 
+  class HttpError extends Error {
+    status: number;
+    constructor(message: string, status: number) {
+      super(message);
+      this.status = status;
+    }
+  }
+
   const getEmbedding = async (text: string): Promise<number[]> => {
     const res = await fetch("/api/embed", {
       method: "POST",
@@ -152,8 +162,14 @@ export default function Home() {
       body: JSON.stringify({ text }),
     });
     if (!res.ok) {
-      const data = await res.json();
-      throw new Error(data.error || "Failed to get embedding");
+      let message = "Failed to get embedding";
+      try {
+        const data = (await res.json()) as { error?: unknown };
+        if (typeof data?.error === "string" && data.error.trim()) message = data.error;
+      } catch {
+        // ignore non-json bodies
+      }
+      throw new HttpError(message, res.status);
     }
     const data = await res.json();
     return data.embedding;
@@ -163,11 +179,18 @@ export default function Home() {
     if (!semanticQuery.trim()) return;
     setLoading(true);
     setError(null);
+    setWarning(null);
     try {
       const embedding = await getEmbedding(semanticQuery);
       const results = await semanticSearch(embedding, 10);
       setSemanticResults(results);
     } catch (err) {
+      const soft = classifyEmbedFailure(err);
+      if (soft) {
+        setSemanticResults([]);
+        setWarning(soft.message);
+        return;
+      }
       setError(err instanceof Error ? err.message : "Semantic search failed");
     } finally {
       setLoading(false);
@@ -181,6 +204,7 @@ export default function Home() {
     }
     setLoading(true);
     setError(null);
+    setWarning(null);
     try {
       // Use the note's title as the query for finding similar content
       const embedding = await getEmbedding(selectedNote.title);
@@ -191,6 +215,12 @@ export default function Home() {
       );
       setHiddenResults(results);
     } catch (err) {
+      const soft = classifyEmbedFailure(err);
+      if (soft) {
+        setHiddenResults([]);
+        setWarning(soft.message);
+        return;
+      }
       setError(
         err instanceof Error ? err.message : "Hidden connections search failed"
       );
@@ -235,6 +265,17 @@ export default function Home() {
       </nav>
 
       <main className="max-w-6xl mx-auto px-4 py-6">
+        {warning && (
+          <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-amber-900 dark:text-amber-100 text-sm">
+            {warning}
+            <button
+              onClick={() => setWarning(null)}
+              className="ml-2 underline hover:no-underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {error && (
           <div className="mb-4 p-3 bg-red-100 dark:bg-red-900/30 border border-red-300 dark:border-red-800 rounded-lg text-red-700 dark:text-red-300 text-sm">
             {error}
