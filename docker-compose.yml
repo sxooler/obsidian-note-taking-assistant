@@ -1,0 +1,44 @@
+services:
+  web:
+    build:
+      context: ./web-app
+    environment:
+      EMBED_API_URL: "http://embed-server:8001/embed"
+      QUERY_API_URL: "http://query-api:8000"
+      NODE_ENV: "production"
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports:
+      - "3000:3000"
+    depends_on:
+      - query-api
+      - embed-server
+
+  query-api:
+    build:
+      context: ./query-api
+    environment:
+      DB_PATH: "/data/second_brain.duckdb"
+      PORT: "8000"
+    volumes:
+      - "./second_brain.duckdb:/data/second_brain.duckdb:ro"
+    ports:
+      - "8000:8000"
+
+  embed-server:
+    build:
+      context: ./api
+      args:
+        # Forward model choice into the Docker build so the image pre-downloads
+        # the same model the container will use at runtime.
+        EMBEDDING_MODEL: "${EMBEDDING_MODEL:-BAAI/bge-m3}"
+    environment:
+      PORT: "8001"
+      ALLOWED_ORIGIN: "http://localhost:3000"
+      # Must match the model used to build DuckDB embeddings (metadata.embedding_dim).
+      # Examples:
+      # - all-MiniLM-L6-v2  (384-dim, fast)
+      # - BAAI/bge-m3       (1024-dim, higher quality)
+      EMBEDDING_MODEL: "${EMBEDDING_MODEL:-BAAI/bge-m3}"
+    ports:
+      - "8001:8001"
+

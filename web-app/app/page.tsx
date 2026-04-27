@@ -10,12 +10,23 @@ import {
   getSharedTags,
   semanticSearch,
   findHiddenConnections,
+  resolveUiBackendMode,
+  classifyQueryApiFailure,
   Note,
   SearchResult,
   Connection,
 } from "../lib/motherduck";
+import { classifyEmbedFailure } from "../lib/embedFailure";
 
 type Tab = "browse" | "semantic" | "hidden";
+
+class HttpError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
 
 // Base URL for the public second brain
 const BRAIN_BASE_URL = "https://www.ssp.sh/brain";
@@ -73,7 +84,9 @@ function NoteLink({
 }
 
 export default function Home() {
+  const isLocalMode = resolveUiBackendMode().isLocal;
   const [tab, setTab] = useState<Tab>("browse");
+  const [tabErrors, setTabErrors] = useState<Partial<Record<Tab, string>>>({});
   const [notes, setNotes] = useState<Note[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedNote, setSelectedNote] = useState<Note | null>(null);
@@ -88,24 +101,61 @@ export default function Home() {
   const [hiddenResults, setHiddenResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
 
-  // Load notes on mount
-  useEffect(() => {
-    loadNotes();
+  const setTabError = useCallback((t: Tab, message: string | null) => {
+    setTabErrors((prev) => {
+      const next = { ...prev };
+      if (message) next[t] = message;
+      else delete next[t];
+      return next;
+    });
   }, []);
 
-  const loadNotes = async () => {
+  const renderQueryApiPanel = (t: Tab) => {
+    const message = tabErrors[t];
+    if (!message) return null;
+    return (
+      <div className="mb-4 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-900 dark:text-red-100 text-sm">
+        <div className="font-medium mb-1">Query API unavailable</div>
+        <div className="whitespace-pre-wrap">
+          {message}
+          {"\n\n"}Fix:
+          {"\n"}- Run: docker compose up
+          {"\n"}- Verify: `QUERY_API_URL` is set correctly for the web app
+        </div>
+        <button
+          onClick={() => setTabError(t, null)}
+          className="mt-2 underline hover:no-underline"
+        >
+          Dismiss
+        </button>
+      </div>
+    );
+  };
+
+  // Load notes on mount
+  const loadNotes = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const data = await listNotes();
       setNotes(data);
     } catch (err) {
+      const qa = classifyQueryApiFailure(err);
+      if (qa?.actionable) {
+        setTabError("browse", qa.message || "Query API unavailable");
+        return;
+      }
       setError(err instanceof Error ? err.message : "Failed to load notes");
     } finally {
       setLoading(false);
     }
-  };
+  }, [setTabError]);
+
+  useEffect(() => {
+    loadNotes();
+  }, [loadNotes]);
 
   const handleSearch = async (query: string) => {
     setSearchQuery(query);
@@ -118,6 +168,11 @@ export default function Home() {
       const data = await searchNotesByTitle(query);
       setNotes(data);
     } catch (err) {
+      const qa = classifyQueryApiFailure(err);
+      if (qa?.actionable) {
+        setTabError("browse", qa.message || "Query API unavailable");
+        return;
+      }
       setError(err instanceof Error ? err.message : "Search failed");
     } finally {
       setLoading(false);
@@ -139,11 +194,16 @@ export default function Home() {
       setConnections(conn);
       setSharedTags(tags);
     } catch (err) {
+      const qa = classifyQueryApiFailure(err);
+      if (qa?.actionable) {
+        setTabError("browse", qa.message || "Query API unavailable");
+        return;
+      }
       setError(err instanceof Error ? err.message : "Failed to load note data");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setTabError]);
 
   const getEmbedding = async (text: string): Promise<number[]> => {
     const res = await fetch("/api/embed", {
@@ -152,8 +212,14 @@ export default function Home() {
       body: JSON.stringify({ text }),
     });
     if (!res.ok) {
-      const data = await res.json();
-      throw new Error(data.error || "Failed to get embedding");
+      let message = "Failed to get embedding";
+      try {
+        const data = (await res.json()) as { error?: unknown };
+        if (typeof data?.error === "string" && data.error.trim()) message = data.error;
+      } catch {
+        // ignore non-json bodies
+      }
+      throw new HttpError(message, res.status);
     }
     const data = await res.json();
     return data.embedding;
@@ -163,11 +229,23 @@ export default function Home() {
     if (!semanticQuery.trim()) return;
     setLoading(true);
     setError(null);
+    setWarning(null);
     try {
       const embedding = await getEmbedding(semanticQuery);
       const results = await semanticSearch(embedding, 10);
       setSemanticResults(results);
     } catch (err) {
+      const soft = classifyEmbedFailure(err);
+      if (soft) {
+        setSemanticResults([]);
+        setWarning(soft.message);
+        return;
+      }
+      const qa = classifyQueryApiFailure(err);
+      if (qa?.actionable) {
+        setTabError("semantic", qa.message || "Query API unavailable");
+        return;
+      }
       setError(err instanceof Error ? err.message : "Semantic search failed");
     } finally {
       setLoading(false);
@@ -181,6 +259,7 @@ export default function Home() {
     }
     setLoading(true);
     setError(null);
+    setWarning(null);
     try {
       // Use the note's title as the query for finding similar content
       const embedding = await getEmbedding(selectedNote.title);
@@ -191,9 +270,18 @@ export default function Home() {
       );
       setHiddenResults(results);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Hidden connections search failed"
-      );
+      const soft = classifyEmbedFailure(err);
+      if (soft) {
+        setHiddenResults([]);
+        setWarning(soft.message);
+        return;
+      }
+      const qa = classifyQueryApiFailure(err);
+      if (qa?.actionable) {
+        setTabError("hidden", qa.message || "Query API unavailable");
+        return;
+      }
+      setError(err instanceof Error ? err.message : "Hidden connections search failed");
     } finally {
       setLoading(false);
     }
@@ -214,27 +302,45 @@ export default function Home() {
 
       <nav className="border-b border-[var(--border)] bg-[var(--bg-header)]">
         <div className="max-w-6xl mx-auto px-4">
-          <div className="flex gap-4">
-            {(["browse", "semantic", "hidden"] as Tab[]).map((t) => (
-              <button
-                key={t}
-                onClick={() => setTab(t)}
-                className={`py-3 px-4 text-sm font-medium border-b-2 transition-colors ${
-                  tab === t
-                    ? "border-[var(--accent)] text-[var(--accent)]"
-                    : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                {t === "browse" && "Browse & Links"}
-                {t === "semantic" && "Semantic Search"}
-                {t === "hidden" && "Hidden Connections"}
-              </button>
-            ))}
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex gap-4">
+              {(["browse", "semantic", "hidden"] as Tab[]).map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setTab(t)}
+                  className={`py-3 px-4 text-sm font-medium border-b-2 transition-colors ${
+                    tab === t
+                      ? "border-[var(--accent)] text-[var(--accent)]"
+                      : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {t === "browse" && "Browse & Links"}
+                  {t === "semantic" && "Semantic Search"}
+                  {t === "hidden" && "Hidden Connections"}
+                </button>
+              ))}
+            </div>
+            {isLocalMode && (
+              <span className="text-xs px-2 py-1 rounded-full border border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-900/20 dark:text-emerald-100">
+                Local mode
+              </span>
+            )}
           </div>
         </div>
       </nav>
 
       <main className="max-w-6xl mx-auto px-4 py-6">
+        {warning && (
+          <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-amber-900 dark:text-amber-100 text-sm">
+            {warning}
+            <button
+              onClick={() => setWarning(null)}
+              className="ml-2 underline hover:no-underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {error && (
           <div className="mb-4 p-3 bg-red-100 dark:bg-red-900/30 border border-red-300 dark:border-red-800 rounded-lg text-red-700 dark:text-red-300 text-sm">
             {error}
@@ -249,6 +355,7 @@ export default function Home() {
 
         {tab === "browse" && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="lg:col-span-2">{renderQueryApiPanel("browse")}</div>
             {/* Note List */}
             <div className="space-y-4">
               <div>
@@ -490,6 +597,7 @@ export default function Home() {
 
         {tab === "semantic" && (
           <div className="space-y-4 max-w-2xl">
+            {renderQueryApiPanel("semantic")}
             <div className="flex gap-2">
               <input
                 type="text"
@@ -509,8 +617,8 @@ export default function Home() {
             </div>
 
             <p className="text-sm text-[var(--text-secondary)]">
-              Uses BGE-M3 embeddings to find semantically similar content, even
-              if the exact words don&apos;t match.
+              Uses embeddings to find semantically similar content, even if the
+              exact words don&apos;t match.
             </p>
 
             {semanticResults.length > 0 && (
@@ -548,6 +656,7 @@ export default function Home() {
 
         {tab === "hidden" && (
           <div className="space-y-4 max-w-2xl">
+            {renderQueryApiPanel("hidden")}
             <div className="bg-[var(--bg-inner)] rounded-lg border border-[var(--border)] p-4">
               <h3 className="font-medium text-[var(--text-primary)] mb-2">
                 Find Hidden Connections
@@ -622,7 +731,9 @@ export default function Home() {
       <footer className="border-t border-[var(--border)] mt-8">
         <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
           <div className="text-sm text-[var(--text-secondary)]">
-            Powered by MotherDuck + DuckDB WASM + BGE-M3 embeddings |{" "}
+            {isLocalMode
+              ? "Powered by Local mode (DuckDB + Query API + embeddings) | "
+              : "Powered by MotherDuck + DuckDB WASM + embeddings | "}
             <a
               href="https://github.com/sspaeti/obsidian-note-taking-assistant"
               target="_blank"

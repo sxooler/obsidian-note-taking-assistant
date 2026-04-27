@@ -56,7 +56,7 @@ def chunk_markdown(content: str, max_chunk_size: int = 512) -> List[Chunk]:
                 current_block_type = 'paragraph'
             else:
                 # Start of code block - flush current content
-                if current_block_lines and any(l.strip() for l in current_block_lines):
+                if current_block_lines and any(line_.strip() for line_ in current_block_lines):
                     blocks.append({
                         'lines': current_block_lines,
                         'type': current_block_type,
@@ -72,7 +72,7 @@ def chunk_markdown(content: str, max_chunk_size: int = 512) -> List[Chunk]:
             current_block_lines.append(line)
         elif line.strip().startswith('#'):
             # Heading - flush current and update context
-            if current_block_lines and any(l.strip() for l in current_block_lines):
+            if current_block_lines and any(line_.strip() for line_ in current_block_lines):
                 blocks.append({
                     'lines': current_block_lines,
                     'type': current_block_type,
@@ -113,7 +113,7 @@ def chunk_markdown(content: str, max_chunk_size: int = 512) -> List[Chunk]:
             current_block_lines.append(line)
 
     # Flush remaining content
-    if current_block_lines and any(l.strip() for l in current_block_lines):
+    if current_block_lines and any(line_.strip() for line_ in current_block_lines):
         blocks.append({
             'lines': current_block_lines,
             'type': current_block_type,

@@ -17,6 +17,27 @@ Local-first knowledge retrieval system for Obsidian notes using DuckDB with vect
 - **Graph-boosted search**: Combine semantic similarity with graph connectivity
 - **Your notes never leave your machine**: Everything runs locally with DuckDB and [`BAAI/bge-m3`](https://huggingface.co/BAAI/bge-m3) embedding model.
 
+## Local quickstart (recommended)
+
+This repo includes a full local stack (web app + query API + embedding server) via Docker Compose.
+
+```bash
+# 1) Build a local DuckDB from your Obsidian vault
+make ingest
+
+# 2) Start the local stack
+docker compose up
+```
+
+- Web app: `http://localhost:3000`
+
+### Local vs MotherDuck (mode summary)
+
+- **Local mode (recommended for development):** the web app queries your local DuckDB via the `query-api` container (no MotherDuck token needed).
+- **MotherDuck mode (optional):** used only when configured (e.g. for cloud-backed workflows). See `web-app/README.md` for details and troubleshooting.
+
+Mode selection is controlled by `NEXT_PUBLIC_BACKEND_MODE` (`auto|local|motherduck`). In `auto`, MotherDuck is only used when `NEXT_PUBLIC_MOTHERDUCK_TOKEN` is set; otherwise the app uses Local mode.
+
 ## Setup
 
 ```bash
@@ -44,32 +65,32 @@ DB_PATH=second_brain.duckdb
 ```bash
 make ingest
 # or pass path directly:
-uv run python scripts/ingest.py /path/to/obsidian/vault
+uv run second-brain-ingest /path/to/obsidian/vault
 ```
 
 ### Query
 
 ```bash
 # Semantic search
-uv run python scripts/query.py semantic "data modeling best practices" --limit 10
+uv run second-brain-query semantic "data modeling best practices" --limit 10
 
 # Find backlinks
-uv run python scripts/query.py backlinks "note-slug"
+uv run second-brain-query backlinks "note-slug"
 
 # Graph connections (1-3 hops)
-uv run python scripts/query.py connections "note-slug" --hops 2
+uv run second-brain-query connections "note-slug" --hops 2
 
 # Hidden connections (similar but unlinked)
-uv run python scripts/query.py hidden "search query" --seed "note-slug"
+uv run second-brain-query hidden "search query" --seed "note-slug"
 
 # Shared tags (hyperedge query) - find notes sharing 2+ tags
-uv run python scripts/query.py shared-tags "note-slug" --min-shared 2
+uv run second-brain-query shared-tags "note-slug" --min-shared 2
 
 # Graph-boosted search - semantic + graph connectivity boost
-uv run python scripts/query.py graph-boosted "search query" --seed "note-slug" --boost 1.2
+uv run second-brain-query graph-boosted "search query" --seed "note-slug" --boost 1.2
 
 # Raw SQL
-uv run python scripts/query.py sql "SELECT title, slug FROM notes LIMIT 10"
+uv run second-brain-query sql "SELECT title, slug FROM notes LIMIT 10"
 ```
 
 ### Test queries
@@ -77,6 +98,24 @@ uv run python scripts/query.py sql "SELECT title, slug FROM notes LIMIT 10"
 ```bash
 make test-all   # Run all test queries
 make stats      # Show database statistics
+```
+
+## CI checks
+
+Run these locally before pushing:
+
+```bash
+# Python
+uv run ruff check .
+python3 -m compileall src scripts api
+
+# Contract safety (dimension drift)
+python3 scripts/contract_check.py --web-file web-app/lib/motherduck.ts --dim 1024
+
+# Web
+cd web-app
+npm run lint
+npm run typecheck
 ```
 
 ## Database Schema
