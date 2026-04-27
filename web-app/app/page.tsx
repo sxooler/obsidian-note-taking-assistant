@@ -617,8 +617,8 @@ export default function Home() {
             </div>
 
             <p className="text-sm text-[var(--text-secondary)]">
-              Uses BGE-M3 embeddings to find semantically similar content, even
-              if the exact words don&apos;t match.
+              Uses embeddings to find semantically similar content, even if the
+              exact words don&apos;t match.
             </p>
 
             {semanticResults.length > 0 && (
@@ -731,7 +731,9 @@ export default function Home() {
       <footer className="border-t border-[var(--border)] mt-8">
         <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
           <div className="text-sm text-[var(--text-secondary)]">
-            Powered by MotherDuck + DuckDB WASM + BGE-M3 embeddings |{" "}
+            {isLocalMode
+              ? "Powered by Local mode (DuckDB + Query API + embeddings) | "
+              : "Powered by MotherDuck + DuckDB WASM + embeddings | "}
             <a
               href="https://github.com/sspaeti/obsidian-note-taking-assistant"
               target="_blank"
