@@ -7,15 +7,11 @@ from pathlib import Path
 
 def build_parser() -> argparse.ArgumentParser:
     # Keep `--help` lightweight: avoid importing duckdb / sentence-transformers.
-    # This duplicates the stable model config used by ingestion/schema.
-    model_configs = {
-        "all-MiniLM-L6-v2": 384,
-        "BAAI/bge-m3": 1024,
-        "BAAI/bge-small-en-v1.5": 384,
-        "BAAI/bge-base-en-v1.5": 768,
-        "BAAI/bge-large-en-v1.5": 1024,
-    }
-    default_model = "all-MiniLM-L6-v2"
+    # Source of truth lives in `src.database.schema` to avoid drift.
+    from src.database.schema import DEFAULT_MODEL, MODEL_CONFIGS
+
+    model_configs = MODEL_CONFIGS
+    default_model = DEFAULT_MODEL
 
     available_models = ", ".join(model_configs.keys())
     parser = argparse.ArgumentParser(

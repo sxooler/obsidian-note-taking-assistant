@@ -30,17 +30,49 @@ class SecondBrainQuery:
         self.conn.execute("LOAD vss;")
         self._embedder = None
 
-        # Read model config from database metadata
-        try:
-            result = self.conn.execute("SELECT value FROM metadata WHERE key = 'model_name'").fetchone()
-            self.model_name = result[0] if result else "all-MiniLM-L6-v2"
+        # Read model config from database metadata, with a safe legacy fallback.
+        self.model_name = self._read_model_name()
+        self.embedding_dim = self._read_embedding_dim()
 
-            result = self.conn.execute("SELECT value FROM metadata WHERE key = 'embedding_dim'").fetchone()
-            self.embedding_dim = int(result[0]) if result else 384
+    def _read_model_name(self) -> str:
+        try:
+            row = self.conn.execute(
+                "SELECT value FROM metadata WHERE key = 'model_name' LIMIT 1"
+            ).fetchone()
+            if row and row[0]:
+                return str(row[0])
         except Exception:
-            # Fallback for old databases without metadata table
-            self.model_name = "all-MiniLM-L6-v2"
-            self.embedding_dim = 384
+            pass
+        return "all-MiniLM-L6-v2"
+
+    def _read_embedding_dim(self) -> int:
+        try:
+            row = self.conn.execute(
+                "SELECT value FROM metadata WHERE key = 'embedding_dim' LIMIT 1"
+            ).fetchone()
+            if row and row[0]:
+                dim = int(row[0])
+                if dim > 0:
+                    return dim
+        except Exception:
+            pass
+
+        # Legacy DBs may not have metadata.embedding_dim; infer from existing embeddings.
+        try:
+            inferred = self.conn.execute(
+                "SELECT len(embedding) FROM embeddings LIMIT 1"
+            ).fetchone()
+            if inferred and inferred[0]:
+                dim = int(inferred[0])
+                if dim > 0:
+                    return dim
+        except Exception:
+            pass
+
+        raise RuntimeError(
+            "Embedding dimension not found. This database is missing metadata.embedding_dim and has no embeddings to infer from. "
+            "Please re-ingest (or re-run ingestion on an existing DB) to populate metadata."
+        )
 
     @property
     def embedder(self):
@@ -57,26 +89,34 @@ class SecondBrainQuery:
     ) -> list[dict]:
         query_embedding = self.embedder.encode(query).tolist()
 
-        sql = f"""
+        sql = """
             SELECT DISTINCT
                 n.title,
                 n.slug,
                 n.file_path,
                 c.content,
                 c.heading_context,
-                1 - array_cosine_distance(e.embedding, $1::FLOAT[{self.embedding_dim}]) as similarity
+                1 - array_cosine_distance(e.embedding, CAST(? AS FLOAT[])) as similarity
             FROM embeddings e
             JOIN chunks c ON c.chunk_id = e.chunk_id
             JOIN notes n ON n.note_id = c.note_id
         """
 
+        params: list[object] = [query_embedding]
         if tags:
-            escaped_tags = [_escape_sql_literal(t) for t in tags]
-            tag_filters = " OR ".join([f"list_contains(n.tags, '{t}')" for t in escaped_tags])
-            sql += f" WHERE ({tag_filters})"
+            # Avoid dynamic SQL composition with user-provided tags.
+            sql += """
+            WHERE EXISTS (
+                SELECT 1
+                FROM UNNEST(?::VARCHAR[]) t(tag)
+                WHERE list_contains(n.tags, t.tag)
+            )
+            """
+            params.append(tags)
 
-        sql += " ORDER BY similarity DESC LIMIT $2"
-        results = self.conn.execute(sql, [query_embedding, limit]).fetchall()
+        sql += " ORDER BY similarity DESC LIMIT ?"
+        params.append(limit)
+        results = self.conn.execute(sql, params).fetchall()
 
         return [
             {
@@ -135,23 +175,23 @@ class SecondBrainQuery:
 
     def find_hidden_connections(self, query: str, seed_slug: str, limit: int = 10) -> list[dict]:
         query_embedding = self.embedder.encode(query).tolist()
-        sql = f"""
+        sql = """
             WITH semantic_similar AS (
                 SELECT DISTINCT
                     n.slug,
                     n.title,
                     c.content,
-                    MIN(1 - array_cosine_distance(e.embedding, $1::FLOAT[{self.embedding_dim}])) as similarity
+                    MIN(1 - array_cosine_distance(e.embedding, CAST(? AS FLOAT[]))) as similarity
                 FROM embeddings e
                 JOIN chunks c ON c.chunk_id = e.chunk_id
                 JOIN notes n ON n.note_id = c.note_id
                 GROUP BY n.slug, n.title, c.content
-                HAVING MIN(array_cosine_distance(e.embedding, $1::FLOAT[{self.embedding_dim}])) < 0.6
+                HAVING MIN(array_cosine_distance(e.embedding, CAST(? AS FLOAT[]))) < 0.6
             ),
             direct_links AS (
-                SELECT DISTINCT target_slug as slug FROM links WHERE source_slug = $2
+                SELECT DISTINCT target_slug as slug FROM links WHERE source_slug = ?
                 UNION
-                SELECT DISTINCT source_slug as slug FROM links WHERE target_slug = $2
+                SELECT DISTINCT source_slug as slug FROM links WHERE target_slug = ?
             )
             SELECT
                 ss.title,
@@ -160,11 +200,13 @@ class SecondBrainQuery:
                 ss.similarity
             FROM semantic_similar ss
             LEFT JOIN direct_links dl ON ss.slug = dl.slug
-            WHERE dl.slug IS NULL AND ss.slug != $2
+            WHERE dl.slug IS NULL AND ss.slug != ?
             ORDER BY ss.similarity DESC
-            LIMIT $3
+            LIMIT ?
         """
-        results = self.conn.execute(sql, [query_embedding, seed_slug, limit]).fetchall()
+        results = self.conn.execute(
+            sql, [query_embedding, query_embedding, seed_slug, seed_slug, seed_slug, limit]
+        ).fetchall()
         return [
             {
                 "title": r[0],
@@ -211,23 +253,23 @@ class SecondBrainQuery:
         boost_factor: float = 1.2,
     ) -> list[dict]:
         query_embedding = self.embedder.encode(query).tolist()
-        sql = f"""
+        sql = """
             WITH semantic_matches AS (
                 SELECT DISTINCT ON (n.slug)
                     n.slug,
                     n.title,
                     c.content,
                     c.heading_context,
-                    1 - array_cosine_distance(e.embedding, $1::FLOAT[{self.embedding_dim}]) as similarity
+                    1 - array_cosine_distance(e.embedding, CAST(? AS FLOAT[])) as similarity
                 FROM embeddings e
                 JOIN chunks c ON c.chunk_id = e.chunk_id
                 JOIN notes n ON n.note_id = c.note_id
                 ORDER BY n.slug, similarity DESC
             ),
             graph_connected AS (
-                SELECT DISTINCT target_slug as slug FROM links WHERE source_slug = $2
+                SELECT DISTINCT target_slug as slug FROM links WHERE source_slug = ?
                 UNION
-                SELECT DISTINCT source_slug as slug FROM links WHERE target_slug = $2
+                SELECT DISTINCT source_slug as slug FROM links WHERE target_slug = ?
             )
             SELECT
                 sm.title,
@@ -236,14 +278,16 @@ class SecondBrainQuery:
                 sm.heading_context,
                 sm.similarity,
                 CASE WHEN gc.slug IS NOT NULL THEN true ELSE false END as is_linked,
-                sm.similarity * CASE WHEN gc.slug IS NOT NULL THEN $3 ELSE 1.0 END as final_score
+                sm.similarity * CASE WHEN gc.slug IS NOT NULL THEN ? ELSE 1.0 END as final_score
             FROM semantic_matches sm
             LEFT JOIN graph_connected gc ON gc.slug = sm.slug
-            WHERE sm.slug != $2
+            WHERE sm.slug != ?
             ORDER BY final_score DESC
-            LIMIT $4
+            LIMIT ?
         """
-        results = self.conn.execute(sql, [query_embedding, seed_slug, boost_factor, limit]).fetchall()
+        results = self.conn.execute(
+            sql, [query_embedding, seed_slug, seed_slug, boost_factor, seed_slug, limit]
+        ).fetchall()
         return [
             {
                 "title": r[0],
@@ -466,4 +510,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

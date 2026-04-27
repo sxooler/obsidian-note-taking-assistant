@@ -164,14 +164,42 @@ async function getEmbeddingDim(): Promise<number> {
   if (embeddingDim) return embeddingDim;
 
   const conn = await getConnection();
-  const result = await conn.evaluateQuery(
-    "SELECT value FROM metadata WHERE key = 'embedding_dim' LIMIT 1;"
+
+  // Preferred: explicit dimension stored in metadata
+  try {
+    const result = await conn.evaluateQuery(
+      "SELECT value FROM metadata WHERE key = 'embedding_dim' LIMIT 1;"
+    );
+    const rows = result.data.toRows() as unknown as Array<{ value?: string }>;
+    const value = rows?.[0]?.value;
+    const parsed = value ? Number.parseInt(value, 10) : NaN;
+    if (Number.isFinite(parsed) && parsed > 0) {
+      embeddingDim = parsed;
+      return embeddingDim;
+    }
+  } catch {
+    // fall through
+  }
+
+  // Legacy DBs may not have metadata.embedding_dim; infer from existing embeddings.
+  try {
+    const result = await conn.evaluateQuery(
+      "SELECT len(embedding) AS dim FROM embeddings LIMIT 1;"
+    );
+    const rows = result.data.toRows() as unknown as Array<{ dim?: number }>;
+    const dim = rows?.[0]?.dim;
+    if (typeof dim === "number" && Number.isFinite(dim) && dim > 0) {
+      embeddingDim = dim;
+      return embeddingDim;
+    }
+  } catch {
+    // fall through
+  }
+
+  throw new Error(
+    "Embedding dimension not found. This database is missing metadata.embedding_dim and has no embeddings to infer from. " +
+      "Please re-ingest (or re-run ingestion on an existing DB) to populate metadata."
   );
-  const rows = result.data.toRows() as unknown as Array<{ value?: string }>;
-  const value = rows?.[0]?.value;
-  const parsed = value ? Number.parseInt(value, 10) : NaN;
-  embeddingDim = Number.isFinite(parsed) ? parsed : 1024;
-  return embeddingDim;
 }
 
 function escapeSqlLiteral(value: string): string {

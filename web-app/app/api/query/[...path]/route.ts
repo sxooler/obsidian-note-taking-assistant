@@ -38,6 +38,39 @@ async function proxy(req: NextRequest, pathParts: string[]) {
     // For non-2xx responses we return a stable, non-reflective JSON envelope to avoid
     // unintentionally leaking upstream error payloads to the browser.
     if (!upstream.ok) {
+      // For trusted 4xx responses, attempt to surface structured validation details
+      // while still masking arbitrary upstream payloads for other failures.
+      if (upstream.status >= 400 && upstream.status < 500) {
+        let detail: string | undefined;
+
+        const contentType = upstream.headers.get("content-type") ?? "";
+        if (contentType.toLowerCase().includes("application/json")) {
+          try {
+            const json = (await upstream.json()) as unknown;
+            if (
+              json &&
+              typeof json === "object" &&
+              "detail" in json &&
+              typeof (json as { detail?: unknown }).detail === "string"
+            ) {
+              detail = (json as { detail: string }).detail;
+            }
+          } catch {
+            // Ignore JSON parsing failures and fall back to generic error envelope.
+          }
+        }
+
+        if (detail) {
+          return NextResponse.json(
+            {
+              error: `Query API error (${upstream.status}). If you're running locally, run: docker compose up. Also verify QUERY_API_URL is set correctly for the web app.`,
+              detail,
+            },
+            { status: upstream.status }
+          );
+        }
+      }
+
       return NextResponse.json(
         {
           error: `Query API error (${upstream.status}). If you're running locally, run: docker compose up. Also verify QUERY_API_URL is set correctly for the web app.`,

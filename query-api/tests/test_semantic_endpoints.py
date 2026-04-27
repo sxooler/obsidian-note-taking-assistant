@@ -21,7 +21,51 @@ def _assert_result_shape(item: dict) -> None:
     assert isinstance(item["tags"], list)
 
 
+def _vss_available() -> bool:
+    """
+    Semantic endpoints require DuckDB `vss`. In some environments the extension can't be
+    installed/downloaded, so we conditionally skip behavior tests.
+    """
+    import os
+
+    import duckdb
+
+    db_path = os.environ.get("DB_PATH")
+    if not db_path:
+        return False
+    conn = duckdb.connect(db_path, read_only=True)
+    try:
+        try:
+            conn.execute("LOAD vss;")
+            return True
+        except Exception:
+            # Best-effort local/dev: attempt install then load (matches API behavior).
+            try:
+                conn.execute("INSTALL vss;")
+                conn.execute("LOAD vss;")
+                return True
+            except Exception:
+                return False
+    finally:
+        conn.close()
+
+
+def test_semantic_search_returns_503_if_vss_missing(seeded_duckdb_path) -> None:
+    if _vss_available():
+        return
+
+    client = TestClient(app)
+    res = client.post("/search/semantic", json={"embedding": _embedding(1024), "limit": 10})
+    assert res.status_code == 503
+    assert "vss" in (res.json().get("detail") or "").lower()
+
+
 def test_semantic_search_returns_tags_and_ranked_results(seeded_duckdb_path) -> None:
+    if not _vss_available():
+        import pytest
+
+        pytest.skip("DuckDB vss extension not available in this environment")
+
     client = TestClient(app)
     res = client.post(
         "/search/semantic",
@@ -43,6 +87,11 @@ def test_semantic_search_returns_tags_and_ranked_results(seeded_duckdb_path) -> 
 def test_hidden_connections_excludes_linked_notes_and_includes_tags(
     seeded_duckdb_path,
 ) -> None:
+    if not _vss_available():
+        import pytest
+
+        pytest.skip("DuckDB vss extension not available in this environment")
+
     client = TestClient(app)
     res = client.post(
         "/search/hidden",
@@ -65,6 +114,11 @@ def test_hidden_connections_excludes_linked_notes_and_includes_tags(
 
 
 def test_semantic_dimension_mismatch_400(seeded_duckdb_path) -> None:
+    if not _vss_available():
+        import pytest
+
+        pytest.skip("DuckDB vss extension not available in this environment")
+
     client = TestClient(app)
     res = client.post(
         "/search/semantic",
@@ -75,6 +129,11 @@ def test_semantic_dimension_mismatch_400(seeded_duckdb_path) -> None:
 
 
 def test_hidden_dimension_mismatch_400(seeded_duckdb_path) -> None:
+    if not _vss_available():
+        import pytest
+
+        pytest.skip("DuckDB vss extension not available in this environment")
+
     client = TestClient(app)
     res = client.post(
         "/search/hidden",
@@ -82,4 +141,47 @@ def test_hidden_dimension_mismatch_400(seeded_duckdb_path) -> None:
     )
     assert res.status_code == 400
     assert "dimension" in (res.json().get("detail") or "").lower()
+
+
+def test_semantic_search_missing_embedding_returns_422(seeded_duckdb_path) -> None:
+    client = TestClient(app)
+    res = client.post("/search/semantic", json={})
+    assert res.status_code == 422
+    body = res.json()
+    assert isinstance(body, dict)
+    assert "detail" in body
+    assert isinstance(body["detail"], list)
+    assert any("embedding" in str(err.get("loc", [])) for err in body["detail"])
+
+
+def test_semantic_search_empty_embedding_returns_422(seeded_duckdb_path) -> None:
+    client = TestClient(app)
+    res = client.post("/search/semantic", json={"embedding": [], "limit": 10})
+    assert res.status_code == 422
+    body = res.json()
+    assert isinstance(body, dict)
+    assert "detail" in body
+    assert isinstance(body["detail"], list)
+
+
+def test_semantic_search_limit_out_of_bounds_returns_422(seeded_duckdb_path) -> None:
+    client = TestClient(app)
+
+    res_low = client.post("/search/semantic", json={"embedding": _embedding(1024), "limit": 0})
+    assert res_low.status_code == 422
+
+    res_high = client.post(
+        "/search/semantic",
+        json={"embedding": _embedding(1024), "limit": 201},
+    )
+    assert res_high.status_code == 422
+
+
+def test_hidden_connections_empty_slug_returns_422(seeded_duckdb_path) -> None:
+    client = TestClient(app)
+    res = client.post(
+        "/search/hidden",
+        json={"slug": "", "embedding": _embedding(1024), "limit": 10},
+    )
+    assert res.status_code == 422
 

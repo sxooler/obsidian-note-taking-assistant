@@ -27,6 +27,10 @@ services:
   embed-server:
     build:
       context: ./api
+      args:
+        # Forward model choice into the Docker build so the image pre-downloads
+        # the same model the container will use at runtime.
+        EMBEDDING_MODEL: "${EMBEDDING_MODEL:-BAAI/bge-m3}"
     environment:
       PORT: "8001"
       ALLOWED_ORIGIN: "http://localhost:3000"

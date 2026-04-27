@@ -1,10 +1,14 @@
 import os
+import logging
 from typing import Any
 
 import duckdb
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+
+logger = logging.getLogger(__name__)
 
 
 def _get_db_path() -> str:
@@ -21,15 +25,41 @@ def _connect_readonly() -> duckdb.DuckDBPyConnection:
     db_path = _get_db_path()
     conn = duckdb.connect(db_path, read_only=True)
 
-    # Vector search functions live in the vss extension. If already installed, INSTALL is a no-op.
-    try:
-        conn.execute("INSTALL vss;")
-        conn.execute("LOAD vss;")
-    except Exception:
-        # Not all endpoints need it; keep basic browsing usable.
-        pass
-
     return conn
+
+
+def _try_load_vss(conn: duckdb.DuckDBPyConnection) -> bool:
+    """
+    Semantic endpoints require the DuckDB `vss` extension.
+
+    We only attempt to LOAD here (not INSTALL) because many deployments use read-only DB
+    connections and/or disallow installation at runtime.
+    """
+    try:
+        conn.execute("LOAD vss;")
+        return True
+    except Exception as load_err:
+        auto_install = (os.environ.get("DUCKDB_VSS_AUTO_INSTALL", "1") or "").strip().lower()
+        if auto_install in {"0", "false", "no", "off"}:
+            logger.warning(
+                "DuckDB vss extension not available and auto-install disabled: %s", load_err
+            )
+            return False
+
+        # Best-effort local/dev: try INSTALL then LOAD.
+        try:
+            conn.execute("INSTALL vss;")
+            conn.execute("LOAD vss;")
+            logger.info("DuckDB vss extension installed and loaded successfully")
+            return True
+        except Exception as install_err:
+            logger.warning(
+                "DuckDB vss extension not available (semantic search disabled). "
+                "LOAD failed: %s; INSTALL/LOAD failed: %s",
+                load_err,
+                install_err,
+            )
+            return False
 
 
 def _embedding_dim(conn: duckdb.DuckDBPyConnection) -> int:
@@ -41,8 +71,15 @@ def _embedding_dim(conn: duckdb.DuckDBPyConnection) -> int:
             return int(row[0])
     except Exception:
         pass
-    return 1024
-
+    # Legacy DBs may not have metadata.embedding_dim; attempt to infer from existing embeddings.
+    try:
+        inferred = conn.execute("SELECT len(embedding) FROM embeddings LIMIT 1").fetchone()
+        if inferred and inferred[0]:
+            return int(inferred[0])
+    except Exception:
+        pass
+    
+    raise RuntimeError("Embedding dimension not found")
 
 def _rows_to_dicts(rows: list[tuple[Any, ...]], columns: list[str]) -> list[dict[str, Any]]:
     return [dict(zip(columns, row, strict=True)) for row in rows]
@@ -86,9 +123,17 @@ class HiddenSearchRequest(BaseModel):
 
 app = FastAPI(title="Second Brain Query API")
 
+
+def _parse_allowed_origins() -> list[str]:
+    # Comma-separated list. Empty entries ignored.
+    raw = os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000")
+    origins = [o.strip() for o in raw.split(",") if o.strip()]
+    return origins or ["http://localhost:3000"]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=_parse_allowed_origins(),
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
@@ -353,6 +398,14 @@ def _semantic_sql(dim: int) -> str:
 def semantic_search(body: SemanticSearchRequest) -> list[SearchResult]:
     conn = _connect_readonly()
     try:
+        if not _try_load_vss(conn):
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "DuckDB vss extension is not available. Install/enable the `vss` extension "
+                    "for semantic search support."
+                ),
+            )
         dim = _embedding_dim(conn)
         if len(body.embedding) != dim:
             raise HTTPException(
@@ -413,6 +466,14 @@ def _hidden_sql(dim: int) -> str:
 def hidden_connections(body: HiddenSearchRequest) -> list[SearchResult]:
     conn = _connect_readonly()
     try:
+        if not _try_load_vss(conn):
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "DuckDB vss extension is not available. Install/enable the `vss` extension "
+                    "for hidden-connection search support."
+                ),
+            )
         dim = _embedding_dim(conn)
         if len(body.embedding) != dim:
             raise HTTPException(
@@ -433,4 +494,3 @@ def hidden_connections(body: HiddenSearchRequest) -> list[SearchResult]:
         ) from e
     finally:
         conn.close()
-

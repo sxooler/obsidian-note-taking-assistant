@@ -25,7 +25,7 @@ def get_model():
         logger.info(
             "Model loaded: %s (dim=%s)",
             EMBEDDING_MODEL,
-            getattr(model, "get_sentence_embedding_dimension", lambda: "unknown")(),
+            getattr(model, "get_embedding_dimension", lambda: "unknown")(),
         )
     return model
 
@@ -33,7 +33,6 @@ def get_model():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: just log, don't load model yet
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
     logger.info("Server starting")
     yield
     # Shutdown
