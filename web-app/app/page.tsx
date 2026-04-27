@@ -10,6 +10,7 @@ import {
   getSharedTags,
   semanticSearch,
   findHiddenConnections,
+  resolveUiBackendMode,
   Note,
   SearchResult,
   Connection,
@@ -74,6 +75,7 @@ function NoteLink({
 }
 
 export default function Home() {
+  const isLocalMode = resolveUiBackendMode().isLocal;
   const [tab, setTab] = useState<Tab>("browse");
   const [notes, setNotes] = useState<Note[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -244,22 +246,29 @@ export default function Home() {
 
       <nav className="border-b border-[var(--border)] bg-[var(--bg-header)]">
         <div className="max-w-6xl mx-auto px-4">
-          <div className="flex gap-4">
-            {(["browse", "semantic", "hidden"] as Tab[]).map((t) => (
-              <button
-                key={t}
-                onClick={() => setTab(t)}
-                className={`py-3 px-4 text-sm font-medium border-b-2 transition-colors ${
-                  tab === t
-                    ? "border-[var(--accent)] text-[var(--accent)]"
-                    : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                {t === "browse" && "Browse & Links"}
-                {t === "semantic" && "Semantic Search"}
-                {t === "hidden" && "Hidden Connections"}
-              </button>
-            ))}
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex gap-4">
+              {(["browse", "semantic", "hidden"] as Tab[]).map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setTab(t)}
+                  className={`py-3 px-4 text-sm font-medium border-b-2 transition-colors ${
+                    tab === t
+                      ? "border-[var(--accent)] text-[var(--accent)]"
+                      : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {t === "browse" && "Browse & Links"}
+                  {t === "semantic" && "Semantic Search"}
+                  {t === "hidden" && "Hidden Connections"}
+                </button>
+              ))}
+            </div>
+            {isLocalMode && (
+              <span className="text-xs px-2 py-1 rounded-full border border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-900/20 dark:text-emerald-100">
+                Local mode
+              </span>
+            )}
           </div>
         </div>
       </nav>
