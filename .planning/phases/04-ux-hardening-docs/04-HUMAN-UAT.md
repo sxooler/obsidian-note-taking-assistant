@@ -1,14 +1,18 @@
 ---
-status: partial
+status: testing
 phase: 04-ux-hardening-docs
 source: [04-VERIFICATION.md]
 started: 2026-04-27T10:48:30Z
-updated: 2026-04-27T10:48:30Z
+updated: 2026-04-27T11:32:00Z
 ---
 
 ## Current Test
 
-Awaiting human UX verification for Phase 4.
+number: 1
+name: Local mode badge is obvious
+expected: |
+  With `NEXT_PUBLIC_BACKEND_MODE=local` (or `auto` with no token), a persistent header pill reads exactly "Local mode" and remains visible across tab switches.
+awaiting: user response
 
 ## Tests
 
