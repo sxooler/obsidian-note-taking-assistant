@@ -79,6 +79,33 @@ function shouldUseMotherDuck(): boolean {
   return Boolean(process.env.NEXT_PUBLIC_MOTHERDUCK_TOKEN);
 }
 
+export class QueryApiError extends Error {
+  status: number;
+  detail: string;
+  constructor(message: string, status: number, detail: string) {
+    super(message);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+export function classifyQueryApiFailure(err: unknown): { actionable: boolean; message: string } | null {
+  const message = err instanceof Error ? err.message : "";
+
+  if (err instanceof QueryApiError && (err.status === 503 || err.status === 504)) {
+    return { actionable: true, message: err.detail || message };
+  }
+
+  // Fallback: detect the proxy's actionable copy when status isn't available.
+  const proxyHint =
+    message.includes("QUERY_API_URL") || message.includes("docker compose up") || message.includes("Query API");
+  if (proxyHint && (message.includes("503") || message.includes("504") || message.includes("not reachable") || message.includes("misconfigured"))) {
+    return { actionable: true, message };
+  }
+
+  return null;
+}
+
 async function fetchQueryApi<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/query${path}`, {
     ...init,
@@ -96,7 +123,7 @@ async function fetchQueryApi<T>(path: string, init?: RequestInit): Promise<T> {
       // ignore non-json bodies
     }
     const msg = detail ? `Query API error: ${detail}` : `Query API error (${res.status})`;
-    throw new Error(msg);
+    throw new QueryApiError(msg, res.status, detail);
   }
   return (await res.json()) as T;
 }
