@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Second Brain RAG | ssp.sh",
   description:
-    "Explore and query a personal knowledge graph with semantic search. Discover hidden connections between notes using BGE-M3 embeddings, MotherDuck, and DuckDB.",
+    "Explore and query a personal knowledge graph with semantic search. Discover hidden connections between notes using embeddings, MotherDuck, and DuckDB.",
   keywords: [
     "second brain",
     "RAG",
