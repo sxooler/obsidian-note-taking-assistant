@@ -17,6 +17,27 @@ Local-first knowledge retrieval system for Obsidian notes using DuckDB with vect
 - **Graph-boosted search**: Combine semantic similarity with graph connectivity
 - **Your notes never leave your machine**: Everything runs locally with DuckDB and [`BAAI/bge-m3`](https://huggingface.co/BAAI/bge-m3) embedding model.
 
+## Local quickstart (recommended)
+
+This repo includes a full local stack (web app + query API + embedding server) via Docker Compose.
+
+```bash
+# 1) Build a local DuckDB from your Obsidian vault
+make ingest
+
+# 2) Start the local stack
+docker compose up
+```
+
+- Web app: `http://localhost:3000`
+
+### Local vs MotherDuck (mode summary)
+
+- **Local mode (recommended for development):** the web app queries your local DuckDB via the `query-api` container (no MotherDuck token needed).
+- **MotherDuck mode (optional):** used only when configured (e.g. for cloud-backed workflows). See `web-app/README.md` for details and troubleshooting.
+
+Mode selection is controlled by `NEXT_PUBLIC_BACKEND_MODE` (`auto|local|motherduck`). In `auto`, MotherDuck is only used when `NEXT_PUBLIC_MOTHERDUCK_TOKEN` is set; otherwise the app uses Local mode.
+
 ## Setup
 
 ```bash
