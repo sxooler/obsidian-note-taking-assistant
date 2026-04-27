@@ -16,6 +16,11 @@ async function proxy(req: NextRequest, pathParts: string[]) {
 
   const headers = new Headers(req.headers);
   headers.delete("host");
+  // Do not forward browser auth context to the upstream service.
+  // The Query API is selected by server-side config (`QUERY_API_URL`), not by user identity.
+  headers.delete("authorization");
+  headers.delete("cookie");
+  headers.delete("proxy-authorization");
 
   const init: RequestInit = {
     method: req.method,
@@ -29,6 +34,18 @@ async function proxy(req: NextRequest, pathParts: string[]) {
 
   try {
     const upstream = await fetch(targetUrl, { ...init, signal: controller.signal });
+    // Only pass through upstream bodies on success.
+    // For non-2xx responses we return a stable, non-reflective JSON envelope to avoid
+    // unintentionally leaking upstream error payloads to the browser.
+    if (!upstream.ok) {
+      return NextResponse.json(
+        {
+          error: `Query API error (${upstream.status}). If you're running locally, run: docker compose up. Also verify QUERY_API_URL is set correctly for the web app.`,
+        },
+        { status: upstream.status }
+      );
+    }
+
     const upstreamBody = await upstream.text();
 
     return new NextResponse(upstreamBody, {
