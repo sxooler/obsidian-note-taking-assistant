@@ -31,7 +31,8 @@ Requirements for milestone v1.1: **Local Web App (no MotherDuck token)**.
 
 - [x] **UX-01
 **: When Local mode is active, the UI shows a clear indicator (and does not display a MotherDuck-token error banner)
-- [ ] **UX-02**: If `query-api` is unreachable or misconfigured, the UI surfaces an actionable error message (what failed + likely fix)
+- [x] **UX-02
+**: If `query-api` is unreachable or misconfigured, the UI surfaces an actionable error message (what failed + likely fix)
 
 ### Documentation
 
