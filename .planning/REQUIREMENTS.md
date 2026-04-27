@@ -35,7 +35,8 @@ Requirements for milestone v1.1: **Local Web App (no MotherDuck token)**.
 
 ### Documentation
 
-- [ ] **DOC-01**: `web-app/README.md` and/or top-level docs document `docker compose up` as the recommended local path and explain Local vs MotherDuck mode
+- [x] **DOC-01
+**: `web-app/README.md` and/or top-level docs document `docker compose up` as the recommended local path and explain Local vs MotherDuck mode
 
 ## v2+ (Deferred)
 

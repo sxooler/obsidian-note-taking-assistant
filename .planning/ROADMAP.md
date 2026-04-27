@@ -46,7 +46,7 @@ Plans:
 Plans:
 - [x] 04-01-PLAN.md — Local mode badge/pill + suppress token banner in local mode
 - [ ] 04-02-PLAN.md — Query API actionable 503/504 + per-tab inline error panels
-- [ ] 04-03-PLAN.md — Local-compose-first docs in README.md + web-app/README.md
+- [x] 04-03-PLAN.md — Local-compose-first docs in README.md + web-app/README.md
 
 ---
 
