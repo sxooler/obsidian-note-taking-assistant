@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { classifyEmbedFailure } from "./embedFailure.ts";
+import { classifyEmbedFailure } from "./embedFailure";
 
 test("classifyEmbedFailure: status 503 is soft failure", () => {
   const res = classifyEmbedFailure({ status: 503 });
