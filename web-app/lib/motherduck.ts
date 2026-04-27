@@ -43,6 +43,25 @@ let embeddingDim: number | null = null;
 
 export type BackendMode = "auto" | "local" | "motherduck";
 
+export type UiBackendMode = "local" | "motherduck";
+
+export function resolveUiBackendMode(): { mode: UiBackendMode; reason: string; isLocal: boolean } {
+  const configuredMode = getBackendMode();
+  const hasToken = Boolean(process.env.NEXT_PUBLIC_MOTHERDUCK_TOKEN);
+
+  if (configuredMode === "local") {
+    return { mode: "local", isLocal: true, reason: "NEXT_PUBLIC_BACKEND_MODE=local" };
+  }
+  if (configuredMode === "motherduck") {
+    return { mode: "motherduck", isLocal: false, reason: "NEXT_PUBLIC_BACKEND_MODE=motherduck" };
+  }
+
+  if (hasToken) {
+    return { mode: "motherduck", isLocal: false, reason: "NEXT_PUBLIC_BACKEND_MODE=auto+token" };
+  }
+  return { mode: "local", isLocal: true, reason: "NEXT_PUBLIC_BACKEND_MODE=auto+no-token" };
+}
+
 function normalizeBackendMode(value: string | undefined): BackendMode {
   const v = (value ?? "").trim().toLowerCase();
   if (v === "local" || v === "motherduck" || v === "auto") return v;
@@ -98,9 +117,9 @@ export async function getConnection(): Promise<MDConnectionType> {
   if (!token) {
     // No MotherDuck token: callers should use the Query API fallback.
     if (mode === "motherduck") {
-      throw new Error("MotherDuck token is not set but NEXT_PUBLIC_BACKEND_MODE=motherduck");
+      throw new Error("NEXT_PUBLIC_BACKEND_MODE=motherduck requires NEXT_PUBLIC_MOTHERDUCK_TOKEN");
     }
-    throw new Error("MotherDuck token is not set (local mode should use Query API)");
+    throw new Error("MotherDuck is not enabled; use local mode or configure MotherDuck");
   }
 
   const MD = await getMDConnection();
