@@ -20,6 +20,14 @@ import { classifyEmbedFailure } from "../lib/embedFailure";
 
 type Tab = "browse" | "semantic" | "hidden";
 
+class HttpError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 // Base URL for the public second brain
 const BRAIN_BASE_URL = "https://www.ssp.sh/brain";
 
@@ -127,11 +135,7 @@ export default function Home() {
   };
 
   // Load notes on mount
-  useEffect(() => {
-    loadNotes();
-  }, []);
-
-  const loadNotes = async () => {
+  const loadNotes = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -147,7 +151,11 @@ export default function Home() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [setTabError]);
+
+  useEffect(() => {
+    loadNotes();
+  }, [loadNotes]);
 
   const handleSearch = async (query: string) => {
     setSearchQuery(query);
@@ -195,15 +203,7 @@ export default function Home() {
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  class HttpError extends Error {
-    status: number;
-    constructor(message: string, status: number) {
-      super(message);
-      this.status = status;
-    }
-  }
+  }, [setTabError]);
 
   const getEmbedding = async (text: string): Promise<number[]> => {
     const res = await fetch("/api/embed", {
